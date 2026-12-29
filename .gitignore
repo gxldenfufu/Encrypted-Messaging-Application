@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.key
+known_keys.json
+keys/

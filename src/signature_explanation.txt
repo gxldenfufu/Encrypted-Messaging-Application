@@ -1,0 +1,208 @@
+================================================================================
+LINE-BY-LINE EXPLANATION OF signature.py
+================================================================================
+
+This file implements digital signatures using the Ed25519 algorithm, along with
+SHA-256 key fingerprints and TOFU (Trust On First Use) contact verification.
+
+The core principle is simple:
+- You have a PRIVATE KEY (secret, kept on your computer) used to SIGN.
+- You have a PUBLIC KEY (which you can share with anyone) used to VERIFY
+  that a signature was indeed produced by your private key and that the data
+  was not altered.
+
+--------------------------------------------------------------------------------
+LINES 1 to 10: Module documentation (docstring)
+--------------------------------------------------------------------------------
+Line 1  : """Digital signatures (Ed25519), fingerprints, and TOFU to authenticate exchanges.
+...
+Line 10 : """
+-> Text enclosed in triple quotes (""") at the very top of the file. Python does
+   not execute it: it documents the module's role for human readers and
+   documentation tools.
+
+--------------------------------------------------------------------------------
+LINES 11 to 17: Imports (standard & third-party tools used by the module)
+--------------------------------------------------------------------------------
+Line 11 : import hashlib
+-> Imports the standard `hashlib` module, used to compute the SHA-256 hash
+   for short human-readable key fingerprints.
+
+Line 12 : import json
+-> Imports the standard `json` module, used to read and save known peer keys
+   in a JSON file for TOFU verification.
+
+Line 13 : import os
+-> Imports the standard `os` module to interact with the operating system
+   (checking file existence, creating directories, and setting 0600 file
+   permissions directly on creation).
+
+Line 14 : (blank line)
+-> Separates Python standard library imports from third-party library imports
+   (`cryptography`), following PEP 8 readability conventions.
+
+Line 15 : from cryptography.exceptions import InvalidSignature
+-> Imports the `InvalidSignature` exception, raised by the library when a
+   signature is forged or does not match the data.
+
+Line 16 : from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+-> Imports the two classes for the Ed25519 algorithm:
+   - `Ed25519PrivateKey`: represents a private key (for signing).
+   - `Ed25519PublicKey` : represents a public key (for verifying).
+
+Line 17 : from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+-> Imports serialization options specifying how to convert key objects into raw
+   bytes for storage on disk or transmission over the network:
+   - `Encoding.Raw`      : raw format (just the 32 bytes of the key).
+   - `PrivateFormat.Raw` : raw format for a private key.
+   - `PublicFormat.Raw`  : raw format for a public key.
+   - `NoEncryption()`    : store the private key without a passphrase.
+
+Lines 18-19: (blank lines)
+-> By Python convention (PEP 8), two blank lines precede each top-level
+   function definition.
+
+--------------------------------------------------------------------------------
+LINES 20 to 33: Function load_key(path)
+--------------------------------------------------------------------------------
+Line 20 : def load_key(path):
+-> Defines a function `load_key` taking `path` (a file path on disk, such as
+   "keys/Alice.key").
+
+Line 21 :     """Load the Ed25519 private key from `path`, or generate a new one."""
+-> Docstring summarizing what the function does.
+
+Line 22 :     if os.path.exists(path):
+-> Checks whether the key file already exists on disk.
+
+Line 23 :         with open(path, "rb") as f:
+-> Opens the existing file in `"rb"` mode (read + binary, since a key is raw
+   bytes, not text). The `with` block guarantees automatic closing.
+
+Line 24 :             return Ed25519PrivateKey.from_private_bytes(f.read())
+-> Reads the 32 raw bytes from the file, reconstructs the `Ed25519PrivateKey`
+   object, and returns it immediately.
+
+Line 25 :     key = Ed25519PrivateKey.generate()
+-> If the file does not exist, generates a brand new random Ed25519 private key.
+
+Lines 26-28:
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+-> Creates parent directories (e.g., `keys/`) automatically if they do not
+   exist yet.
+
+Line 29 :     # Create directly with 0600 permissions (only the owner can read the key)
+Line 30 :     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+-> Creates/opens the file directly with POSIX permissions `0o600` (owner read +
+   write only; no access for group or others) to avoid any window where the
+   private key might be world-readable.
+
+Lines 31-32:
+    with os.fdopen(fd, "wb") as f:
+        f.write(key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()))
+-> Wraps the file descriptor in a Python binary file object and writes the 32
+   raw bytes of the private key.
+
+Line 33 :     return key
+-> Returns the newly generated private key.
+
+--------------------------------------------------------------------------------
+LINES 36 to 38: Function public_key(private_key)
+--------------------------------------------------------------------------------
+Line 36 : def public_key(private_key):
+-> Takes an `Ed25519PrivateKey` and returns its corresponding public key.
+
+Line 37 :     """Return the corresponding public key in hexadecimal (32 bytes)."""
+-> Docstring explaining the return format (a hex string suitable for JSON or
+   display).
+
+Line 38 :     return private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+-> Chains three operations from left to right:
+   1. `private_key.public_key()`: derives the public key object.
+   2. `.public_bytes(Encoding.Raw, PublicFormat.Raw)`: serializes it to 32 raw bytes.
+   3. `.hex()`: encodes those 32 bytes as a 64-character hexadecimal string.
+
+--------------------------------------------------------------------------------
+LINES 41 to 43: Function sign(private_key, data)
+--------------------------------------------------------------------------------
+Line 41 : def sign(private_key, data):
+-> Signs a text string `data` (`str`) using `private_key`.
+
+Line 42 :     """Sign `data` (str) and return the signature in hexadecimal."""
+-> Docstring describing inputs and output.
+
+Line 43 :     return private_key.sign(data.encode("utf-8")).hex()
+-> Chains three operations:
+   1. `data.encode("utf-8")`: converts the string to UTF-8 bytes.
+   2. `private_key.sign(...)`: computes the 64-byte Ed25519 signature.
+   3. `.hex()`: converts the signature to a 128-character hexadecimal string.
+
+--------------------------------------------------------------------------------
+LINES 46 to 53: Function verify(pub_key_hex, data, signature_hex)
+--------------------------------------------------------------------------------
+Line 46 : def verify(pub_key_hex, data, signature_hex):
+-> Verifies a signature given:
+   - `pub_key_hex`  : the signer's public key in hexadecimal (`str`)
+   - `data`         : the signed text (`str`)
+   - `signature_hex`: the received signature in hexadecimal (`str`)
+
+Line 47 :     """Return True if the signature matches `data` (str) and `pub_key_hex`."""
+-> Docstring stating the boolean return value.
+
+Line 48 :     try:
+-> Starts a `try` block so invalid or malformed inputs return `False` cleanly
+   instead of crashing the program.
+
+Line 49 :         pub_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_key_hex))
+-> Converts `pub_key_hex` back into raw bytes and reconstructs the
+   `Ed25519PublicKey` object.
+
+Line 50 :         pub_key.verify(bytes.fromhex(signature_hex), data.encode("utf-8"))
+-> Checks that the decoded signature matches the UTF-8 bytes of `data`:
+   - If valid, returns `None` and execution moves to line 51.
+   - If invalid, raises `InvalidSignature`.
+
+Line 51 :         return True
+-> Reached only when `verify()` succeeded: the signature is authentic.
+
+Line 52 :     except (InvalidSignature, ValueError, TypeError, AttributeError):
+-> Catches invalid signatures as well as malformed/missing values (invalid hex,
+   wrong key length, `None` fields in a crafted packet).
+
+Line 53 :         return False
+-> Rejects the signature by returning `False`.
+
+--------------------------------------------------------------------------------
+LINES 56 to 59: Function fingerprint(pub_key_hex)
+--------------------------------------------------------------------------------
+Line 56 : def fingerprint(pub_key_hex):
+-> Computes a short human-readable fingerprint for out-of-band comparison.
+
+Line 58 :     h = hashlib.sha256(bytes.fromhex(pub_key_hex)).hexdigest()[:16].upper()
+-> Hashes the 32 raw bytes of the public key with SHA-256 and takes the first
+   16 uppercase hex characters (64 bits).
+
+Line 59 :     return "-".join(h[i:i + 4] for i in range(0, len(h), 4))
+-> Formats the 16 characters into 4 groups of 4 separated by dashes
+   (e.g., `A1B2-C3D4-E5F6-7890`).
+
+--------------------------------------------------------------------------------
+LINES 62 to 84: Function verify_contact(name, pub_key_hex, file_path="known_keys.json")
+--------------------------------------------------------------------------------
+Lines 62-69: Function definition and docstring explaining the three return states
+   of TOFU (Trust On First Use): `"new"`, `"ok"`, and `"changed"`.
+
+Lines 70-74:
+-> Loads the existing JSON dictionary of known contacts from `file_path`, or
+   starts with an empty dictionary `{}` if the file does not exist yet.
+
+Lines 76-80:
+-> First time seeing `name`: records `known_keys[name] = pub_key_hex`, writes
+   the updated JSON file to disk, and returns `"new"`.
+
+Lines 82-84:
+-> Subsequent contacts with `name`:
+   - If the public key matches the stored one, returns `"ok"`.
+   - If it differs, returns `"changed"` to trigger a possible MITM alert.
